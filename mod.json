@@ -3,7 +3,10 @@
     "gd": { "android": "2.2091", "win": "2.2091" },
     "id": "theboxxxreal.globed-orbit",
     "name": "Globed Orbit",
-    "version": "v1.0.0",
+    "version": "v1.1.0",
     "developer": "theboxxxreal",
-    "description": "A copy of your cube orbits a player you pick. Only you can see it."
+    "description": "Your cube orbits a Globed player you pick. Turns on safe mode.",
+    "dependencies": {
+        "dankmeme.globed2": ">=2.3.1"
+    }
 }

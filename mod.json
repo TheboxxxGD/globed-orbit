@@ -1,0 +1,9 @@
+{
+    "geode": "6.1.0",
+    "gd": { "android": "2.2091", "win": "2.2091" },
+    "id": "theboxxxreal.globed-orbit",
+    "name": "Globed Orbit",
+    "version": "v1.0.0",
+    "developer": "theboxxxreal",
+    "description": "A copy of your cube orbits a player you pick. Only you can see it."
+}

@@ -1,156 +1,137 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PauseLayer.hpp>
+#include <dankmeme.globed2/soft-link/API.hpp>
+#include <algorithm>
 #include <cmath>
 
 using namespace geode::prelude;
-
-// finds every player in the level that isn't you (Globed players)
-static void findPlayers(CCNode* node, PlayLayer* play, std::vector<PlayerObject*>& out) {
-    if (auto player = typeinfo_cast<PlayerObject*>(node)) {
-        if (player != play->m_player1 && player != play->m_player2 && player->isVisible()) {
-            out.push_back(player);
-        }
-        return;
-    }
-    if (!node->getChildren()) return;
-    for (auto child : CCArrayExt<CCNode*>(node->getChildren())) {
-        findPlayers(child, play, out);
-    }
-}
-
-// best guess at the name: a text label grouped with that player
-static std::string playerName(PlayerObject* player, int number) {
-    auto parent = player->getParent();
-    if (parent && parent->getChildrenCount() < 10) {
-        for (auto child : CCArrayExt<CCNode*>(parent->getChildren())) {
-            if (auto label = typeinfo_cast<CCLabelBMFont*>(child)) return label->getString();
-            if (!child->getChildren() || child->getChildrenCount() > 10) continue;
-            for (auto inner : CCArrayExt<CCNode*>(child->getChildren())) {
-                if (auto label = typeinfo_cast<CCLabelBMFont*>(inner)) return label->getString();
-            }
-        }
-    }
-    return fmt::format("Player {}", number);
-}
+namespace api = globed::api;
 
 class $modify(OrbitPlayLayer, PlayLayer) {
     struct Fields {
-        Ref<PlayerObject> target;
-        SimplePlayer* ghost = nullptr;
+        int target = 0; // account id, 0 = off
         float angle = 0.f;
+        bool needReset = false;
     };
 
-    void setTarget(PlayerObject* target) {
-        m_fields->target = target;
-        if (!target) {
-            if (m_fields->ghost) m_fields->ghost->setVisible(false);
-            return;
+    void setTarget(int id) {
+        if (id == m_fields->target) return;
+        if (id != 0) {
+            // no progress is saved for the rest of this level session
+            api::game::enablePermanentSafeMode();
+            api::game::toggleCullingEnabled(false);
+            m_fields->needReset = false;
+        } else {
+            api::game::toggleCullingEnabled(true);
+            m_fields->needReset = true; // respawn normally
         }
-        if (!m_fields->ghost) {
-            auto gm = GameManager::get();
-            auto ghost = SimplePlayer::create(gm->getPlayerFrame());
-            ghost->setColors(
-                gm->colorForIdx(gm->getPlayerColor()),
-                gm->colorForIdx(gm->getPlayerColor2())
-            );
-            m_objectLayer->addChild(ghost, 1000);
-            m_fields->ghost = ghost;
-        }
-        m_fields->ghost->setVisible(true);
+        m_fields->target = id;
     }
 
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
-        auto ghost = m_fields->ghost;
-        auto target = m_fields->target;
-        if (!ghost || !target) return;
-        auto parent = target->getParent();
-        if (!parent) { // they left
-            this->setTarget(nullptr);
+        if (m_fields->needReset) {
+            m_fields->needReset = false;
+            this->resetLevel();
             return;
         }
+        if (m_fields->target == 0) return;
+
+        auto remote = api::game::getPlayer(m_fields->target);
+        auto visual = remote ? api::player::getFirst(remote) : nullptr;
+        if (!visual) { // they left
+            this->setTarget(0);
+            return;
+        }
+        auto node = reinterpret_cast<CCNode*>(visual);
+        if (!node->getParent() || !m_player1->getParent()) return;
+
         m_fields->angle += dt * 4.f; // orbit speed
-        auto world = parent->convertToWorldSpace(target->getPosition());
-        auto center = m_objectLayer->convertToNodeSpace(world);
-        float radius = 45.f; // orbit size
-        ghost->setPosition({
+        float radius = 45.f;         // orbit size
+        auto world = node->getParent()->convertToWorldSpace(node->getPosition());
+        auto center = m_player1->getParent()->convertToNodeSpace(world);
+        m_player1->setPosition({
             center.x + std::cos(m_fields->angle) * radius,
             center.y + std::sin(m_fields->angle) * radius
         });
+    }
+
+    // you can't die while orbiting (safe mode is already on)
+    void destroyPlayer(PlayerObject* player, GameObject* object) {
+        if (m_fields->target != 0) return;
+        PlayLayer::destroyPlayer(player, object);
     }
 };
 
 class $modify(OrbitPauseLayer, PauseLayer) {
     struct Fields {
-        CCMenu* list = nullptr;
-        std::vector<Ref<PlayerObject>> players;
+        CCLabelBMFont* label = nullptr;
     };
-
-    CCMenuItemSpriteExtra* makeButton(std::string const& text, int tag, SEL_MenuHandler handler) {
-        auto sprite = ButtonSprite::create(text.c_str());
-        sprite->setScale(.5f);
-        auto button = CCMenuItemSpriteExtra::create(sprite, this, handler);
-        button->setTag(tag);
-        return button;
-    }
 
     void customSetup() {
         PauseLayer::customSetup();
+        if (!api::available() || !api::game::isActive()) return;
+
         auto win = CCDirector::get()->getWinSize();
+        float x = win.width - 90.f;
+        float y = 22.f;
+
         auto menu = CCMenu::create();
         menu->setPosition({ 0.f, 0.f });
-        auto button = makeButton("Orbit", 0, menu_selector(OrbitPauseLayer::onOrbit));
-        button->setPosition({ win.width - 40.f, 20.f });
-        menu->addChild(button);
+
+        auto leftSprite = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
+        leftSprite->setScale(.5f);
+        auto left = CCMenuItemSpriteExtra::create(
+            leftSprite, this, menu_selector(OrbitPauseLayer::onPrev));
+        left->setPosition({ x - 70.f, y });
+        menu->addChild(left);
+
+        auto rightSprite = CCSprite::createWithSpriteFrameName("GJ_arrow_01_001.png");
+        rightSprite->setScale(.5f);
+        rightSprite->setFlipX(true);
+        auto right = CCMenuItemSpriteExtra::create(
+            rightSprite, this, menu_selector(OrbitPauseLayer::onNext));
+        right->setPosition({ x + 70.f, y });
+        menu->addChild(right);
+
         this->addChild(menu, 10);
+
+        auto label = CCLabelBMFont::create("Orbit: Off", "bigFont.fnt");
+        label->setPosition({ x, y });
+        this->addChild(label, 10);
+        m_fields->label = label;
+        this->updateLabel();
     }
 
-    void onOrbit(CCObject*) {
-        if (m_fields->list) {
-            m_fields->list->removeFromParent();
-            m_fields->list = nullptr;
-            return;
+    void updateLabel() {
+        auto play = static_cast<OrbitPlayLayer*>(PlayLayer::get());
+        if (!play || !m_fields->label) return;
+        std::string text = "Orbit: Off";
+        if (int id = play->m_fields->target) {
+            if (auto remote = api::game::getPlayer(id)) {
+                text = api::player::getUsername(remote);
+            }
         }
-        auto play = PlayLayer::get();
-        if (!play) return;
-
-        std::vector<PlayerObject*> found;
-        findPlayers(play->m_objectLayer, play, found);
-        if (found.size() > 8) found.resize(8);
-        m_fields->players.assign(found.begin(), found.end());
-
-        auto win = CCDirector::get()->getWinSize();
-        auto list = CCMenu::create();
-        list->setPosition({ 0.f, 0.f });
-        float x = win.width - 60.f;
-        float y = 45.f;
-
-        auto off = makeButton("Off", -1, menu_selector(OrbitPauseLayer::onPick));
-        off->setPosition({ x, y });
-        list->addChild(off);
-
-        for (int i = 0; i < static_cast<int>(found.size()); ++i) {
-            y += 24.f;
-            auto item = makeButton(playerName(found[i], i + 1), i, menu_selector(OrbitPauseLayer::onPick));
-            item->setPosition({ x, y });
-            list->addChild(item);
-        }
-        this->addChild(list, 11);
-        m_fields->list = list;
-
-        if (found.empty()) {
-            Notification::create("No other players found", NotificationIcon::Warning)->show();
-        }
+        m_fields->label->setString(text.c_str());
+        m_fields->label->limitLabelWidth(110.f, .5f, .1f);
     }
 
-    void onPick(CCObject* sender) {
-        int index = static_cast<CCNode*>(sender)->getTag();
+    void cycle(int step) {
         auto play = static_cast<OrbitPlayLayer*>(PlayLayer::get());
         if (!play) return;
-        if (index < 0) play->setTarget(nullptr);
-        else if (index < static_cast<int>(m_fields->players.size())) play->setTarget(m_fields->players[index]);
-        m_fields->list->removeFromParent();
-        m_fields->list = nullptr;
+
+        std::vector<int> options = api::game::getPlayerIds();
+        std::sort(options.begin(), options.end());
+        options.insert(options.begin(), 0); // "Off"
+
+        auto it = std::find(options.begin(), options.end(), play->m_fields->target);
+        int index = it == options.end() ? 0 : static_cast<int>(it - options.begin());
+        int size = static_cast<int>(options.size());
+        play->setTarget(options[(index + step + size) % size]);
+        this->updateLabel();
     }
+
+    void onPrev(CCObject*) { this->cycle(-1); }
+    void onNext(CCObject*) { this->cycle(1); }
 };

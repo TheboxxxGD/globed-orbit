@@ -40,6 +40,7 @@ class $modify(OrbitPlayLayer, PlayLayer) {
         int style = 0;
         float angle = 0.f;
         bool needReset = false;
+        bool dualBall = false;
         CCNode* hud = nullptr;
         CCLabelBMFont* name = nullptr;
         CCLabelBMFont* styleName = nullptr;
@@ -81,6 +82,12 @@ class $modify(OrbitPlayLayer, PlayLayer) {
             sprite, this, menu_selector(OrbitPlayLayer::onStyle));
         style->setPosition({ x + 130.f, y });
         menu->addChild(style);
+        auto dualSprite = ButtonSprite::create("Dual Ball");
+        dualSprite->setScale(.45f);
+        auto dual = CCMenuItemSpriteExtra::create(
+            dualSprite, this, menu_selector(OrbitPlayLayer::onDualBall));
+        dual->setPosition({ x - 140.f, y });
+        menu->addChild(dual);
         hud->addChild(menu);
 
         auto name = CCLabelBMFont::create(" ", "bigFont.fnt");
@@ -149,6 +156,21 @@ class $modify(OrbitPlayLayer, PlayLayer) {
         this->updateHud();
     }
 
+    void onDualBall(CCObject*) {
+        m_fields->dualBall = !m_fields->dualBall;
+        if (!m_fields->dualBall) m_fields->needReset = true; // respawn back to normal
+    }
+
+    // runs every frame so it comes back after a respawn or a portal
+    void forceDualBall() {
+        if (!m_gameState.m_isDualMode) {
+            this->toggleDualMode(nullptr, true, m_player1, true);
+        }
+        for (auto player : { m_player1, m_player2 }) {
+            if (player && !player->m_isBall) player->toggleRollMode(true, true);
+        }
+    }
+
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
         if (m_fields->needReset) {
@@ -163,6 +185,8 @@ class $modify(OrbitPlayLayer, PlayLayer) {
             this->setTarget(0);
             return;
         }
+        if (m_fields->dualBall) this->forceDualBall();
+
         CCPoint center;
         if (!this->targetPosition(center)) return;
 
@@ -171,6 +195,12 @@ class $modify(OrbitPlayLayer, PlayLayer) {
         CCPoint pos = { center.x + offset.x, center.y + offset.y };
         m_player1->m_position = pos;
         m_player1->setPosition(pos);
+
+        if (m_fields->dualBall && m_player2) { // second ball on the opposite side
+            CCPoint other = { center.x - offset.x, center.y - offset.y };
+            m_player2->m_position = other;
+            m_player2->setPosition(other);
+        }
     }
 
     // you can't die while orbiting (safe mode is already on)
